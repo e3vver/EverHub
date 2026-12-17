@@ -1,0 +1,16 @@
+/target/
+/dist/
+/design/
+*.exe
+*.log
+*.pdb
+*.zip
+*.sqlite*
+*.db*
+.env*
+/.venv/
+/.idea/
+/.vscode/
+/AGENTS.md
+Thumbs.db
+.DS_Store

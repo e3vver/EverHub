@@ -1,0 +1,8 @@
+{
+"manifest_version":3,
+"name":"EverHub",
+"version":"0.1.0",
+"key":"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAy1aszLE0qZi+7U0mdmrPlHpb6I+nNzg+xn6P30v/nECtHSxLwOB02n/g+lnfgxf2wPXq2hSenRO5Zhqg7Y81kBYKGCXrK+l1ihqE25ox7k1P0ug+zhjs2p4//0iLepPp+QMY3R37LLDO10OvQh8PttpDFDKxLFB/dZZhg70iWGyJEoRHHsPaJbA4NR4/YFSAdF0Cyir+zBoFIFsNJlm8/4bYHitDwK6dD4N6EhTjjsYu1GT3mjNHUDT8m2wnhBhlzI+u1CJDOVC+XwjTq4tmWSKSManZb94uZ62SvrxgrbaXVYE1mkusir+s7ZN1oXRqYagp8EBCFvynYr508vS7wQIDAQAB",
+"permissions":["downloads","nativeMessaging"],
+"background":{"service_worker":"worker.js"}
+}

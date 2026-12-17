@@ -1,0 +1,8 @@
+* text=auto
+*.rs text eol=lf
+*.slint text eol=lf
+*.rgba binary
+*.ttf binary
+*.ico binary
+*.png binary
+src/fonts/OFL.txt -whitespace

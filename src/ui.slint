@@ -1,0 +1,589 @@
+import "fonts/Unbounded-400.ttf";
+import "fonts/Unbounded-600.ttf";
+import { LineEdit, ScrollView, ListView } from "std-widgets.slint";
+export struct Item { title:string, folder:string, active:bool }
+export struct Transfer { destination:string,label:string, path:string }
+component Label inherits Text {
+    color:#f6f6f6; font-size:12px; vertical-alignment:center; overflow:elide;
+}
+component Muted inherits Label {color:#bbb; font-size:11px;}
+export struct Node {kind:int,x:float,y:float,value:string,link:int,attached:bool}
+component Cable inherits Path {
+ in property<float> ax;in property<float> ay;in property<float> bx;in property<float> by;
+ private property<float> bend:max(42,abs(bx - ax)*0.46);
+ x:0;y:0;width:100%;height:100%;
+ viewbox-width:self.width/1px;viewbox-height:self.height/1px;
+ stroke:#ffffffe6;stroke-width:1.75px;fill:transparent;
+ MoveTo{x:root.ax;y:root.ay;}
+ CubicTo{x:root.bx;y:root.by;control-1-x:root.ax + root.bend;control-1-y:root.ay;control-2-x:root.bx - root.bend;control-2-y:root.by;}
+}
+component Socket inherits Rectangle{
+ in property<float> factor; width:22px*factor;height:22px*factor;
+ in property<bool> lit;
+ Rectangle{width:13px*root.factor;height:13px*root.factor;border-radius:7px*root.factor;border-width:1.75px*root.factor;border-color:#fff;background:root.lit ? #fff : #242424;}
+}
+component Btn inherits Rectangle {
+    in property<string> label;
+    in property<bool> primary;
+    in property<bool> glass;
+    in property<bool> icon;
+    in property<bool> selected;
+    callback clicked;
+    in property<image> symbol;
+    in property<bool> graphic;
+    height:36px;min-width:36px;border-radius:9px;
+    background:glass ? (t.pressed ? #ffffff55 : t.has-hover ? #ffffff40 : primary ? #fffffff0 : #ffffff19) : t.pressed ? #414148c9 : t.has-hover ? #292a30df : primary || selected ? #1d1e25ce : icon ? transparent : #090a0db8;
+    border-width:1px;border-color:glass ? #ffffff38 : root.primary || root.selected ? #ffffff44 : root.icon ? transparent : #ffffff1f;
+    animate background { duration:120ms; }
+    HorizontalLayout{x:0;y:0;width:100%;height:100%;alignment:center;spacing:8px;
+        if root.graphic: Rectangle{
+            width:root.icon ? 20px : 16px;height:root.height;
+            Image{x:0;y:(parent.height - self.height)/2;width:parent.width;height:self.width;source:root.symbol;colorize:root.icon && !root.selected && !t.has-hover ? #ccc : #f7f7fa;}
+        }
+        if root.label!="": Text{text:root.label;vertical-alignment:center;horizontal-alignment:center;font-size:10.5px;font-weight:500;color:root.glass && root.primary && !t.has-hover ? #16171a : #f7f7fa;}
+    }
+    t:=TouchArea{mouse-cursor:pointer;clicked=>{root.clicked();}}
+}
+component Switch inherits Rectangle {
+    in property<bool> checked;
+    callback clicked;
+    width:34px;height:19px;border-radius:10px;
+    background:checked ? #f7f7f7 : #48484b;
+    Rectangle { width:13px;height:13px;y:3px;x:root.checked ? 18px : 3px;border-radius:7px;background:root.checked ? #101011 : #eee;animate x{duration:140ms;easing:ease-out;}}
+    TouchArea{mouse-cursor:pointer;clicked=>{root.clicked();}}
+}
+export struct RegistryRow {name:string,path:string,stamp:string,source:string}
+export struct StoryRow {name:string, path:string, folder:bool, stamp:string, event:string, detail:string}
+export struct ToolRow {title:string,detail:string,value:string,selected:bool,enabled:bool,tint:color,start:float,portion:float}
+component Panel inherits Rectangle {
+    background:#101010a8;border-color:#ffffff20;border-width:1px;border-radius:14px;
+}
+export component Hub inherits Window {
+    title:"EverHub";icon:@image-url("icons/ever.png"); background:#0b0b0c;default-font-family:"Unbounded";default-font-size:12px;
+    preferred-width:930px;preferred-height:574px;min-width:805px;min-height:512px;
+    in property<[Item]> rules;
+    in property<[StoryRow]> stories;
+    in property<string> story-root;
+    in property<string> story-status;
+    in property<bool> recording;
+    in-out property<bool> journal:true;
+    in-out property<string> story-query;
+    in-out property<int> kind;
+    callback story(string,int);
+    callback registry(string,int);
+    in property<[RegistryRow]> keys;
+    in property<string> registry-status;
+    in-out property<string> key-query;
+    in property<[ToolRow]> bars;
+    in property<[ToolRow]> largest;
+    in property<[ToolRow]> cleanup;
+    in property<[ToolRow]> tweaks;
+    in property<[ToolRow]> candidates;
+    in property<string> volume;
+    in property<string> capacity;
+    in property<string> scan-note;
+    in property<string> clean-note;
+    in property<string> tune-note;
+    in property<bool> scanning;
+    in property<bool> checking;
+    in property<bool> tuning;
+    in property<bool> saved-tweaks;
+    in-out property<bool> show-files;
+    in property<bool> reviewing;
+    callback maintain(string,int);
+    changed page=>{root.maintain("page",root.page);root.registry("page",root.page);root.story("page",root.page);}
+    changed awake=>{if(root.page==4){root.story(root.awake ? "page" : "hidden",4);}}
+
+    in property<[Transfer]> history;
+    in property<string> source;
+    in property<bool> running;
+    in property<bool> startup;
+
+    in-out property<int> selected:-1;
+    in-out property<string> selected-title;
+    property<string> confirm;
+    property<length> cx;
+    property<length> cy;
+    property<float> zoom:1;
+    function magnify(x:float,y:float,factor:float){
+        root.dx+=x/factor - x/root.zoom;
+        root.dy+=y/factor - y/root.zoom;
+        root.zoom=factor;root.menu=false;
+    }
+    in property<bool> bridge;
+    in property<bool> sync-enabled;
+    in property<bool> suggest;
+
+    in property<string> sync-status;
+    in-out property<string> status;
+    in-out property<int> page;
+    in-out property<int> editing:-1;
+    in-out property<string> name;
+
+
+    in-out property<string> query;
+
+    in-out property<string> error;
+    in-out property<string> preview;
+    in-out property<bool> sorting;
+    in property<image> sky;
+    callback action(string,int);
+    callback search(string);
+
+    in-out property<bool> awake;
+    in-out property<bool> rule-active;
+    Timer {interval:90s;running:root.awake && root.page==5;triggered=>{root.registry("refresh",0);}}
+    callback tick();
+    Timer {interval:50ms;running:root.awake; triggered=>{root.tick();}}
+    Image{x:0;y:0;width:root.width;height:root.height;source:root.sky;image-fit:fill;}
+    HorizontalLayout{visible:root.editing<0;x:0;y:0;width:root.width;height:root.height;
+        Rectangle{width:64px;background:#0b0c0ed9;
+            Rectangle{x:parent.width - 1px;width:1px;background:#29292b;}
+            VerticalLayout{padding:12px;spacing:8px;
+                Rectangle{height:48px;
+                    Image{width:38px;height:38px;source:@image-url("icons/ever.svg");}
+                }
+                for tab[i] in [@image-url("icons/rules.svg"),@image-url("icons/history.svg"),@image-url("icons/globe.svg")]: Btn{symbol:tab;graphic:true;icon:true;selected:root.page==i;clicked=>{root.page=i;}}
+                Btn{icon:true;symbol:@image-url("icons/story.svg");graphic:true;selected:root.page==4;clicked=>{root.page=4;}}
+                Btn{icon:true;symbol:@image-url("icons/registry.svg");graphic:true;selected:root.page==5;clicked=>{root.page=5;}}
+                Btn{icon:true;symbol:@image-url("icons/clean.svg");graphic:true;selected:root.page==6;clicked=>{root.page=6;}}
+                Btn{icon:true;symbol:@image-url("icons/boost.svg");graphic:true;selected:root.page==7;clicked=>{root.page=7;}}
+                Rectangle{}
+                Btn{icon:true;symbol:@image-url("icons/settings.svg");graphic:true;selected:root.page==3;clicked=>{root.page=3;}}
+            }
+        }
+        Rectangle{horizontal-stretch:1;
+        VerticalLayout{width:min(1192px,parent.width);height:parent.height;padding:24px;padding-bottom:16px;spacing:16px;
+            HorizontalLayout{height:36px;spacing:12px;alignment:stretch;
+                Label{text:"EverHub";font-size:20px;font-weight:600;width:156px;}
+                if root.page>=6: Rectangle{}
+                if root.page==6: Btn{label:"Диск  " + root.volume; width:100px;clicked=>{root.maintain("drive",0);}}
+                if root.page==6: Btn{label:root.scanning ? "Остановить" : "Обновить диск";width:168px;glass:true;clicked=>{root.maintain("scan",0);}}
+                if root.page==7: Btn{label:"Обновить";width:112px;clicked=>{root.maintain("read",0);}}
+                if root.page==7: Btn{label:root.tuning ? "Подожди…" : root.saved-tweaks ? "Вернуть прежние" : "Применить выбор";width:176px;glass:true;clicked=>{root.maintain("apply",0);}}
+                if root.page==0: LineEdit{font-size:11px;placeholder-text:"Найти правило";text<=>root.query;edited(s)=>{root.search(s);}}
+                if root.page==0: Btn{label:"Правило";graphic:true;symbol:@image-url("icons/plus.svg");primary:true;width:112px;clicked=>{root.action("edit",-1);}}
+                if root.page!=0 && root.page<4: Rectangle{}
+                if root.page==5: LineEdit{font-size:11px;placeholder-text:"Найти раздел или программу";text<=>root.key-query;edited(v)=>{root.registry("filter",0);}}
+                if root.page==5: Btn{label:"Обновить";width:110px;clicked=>{root.registry("refresh",0);}}
+                if root.page==4: LineEdit{font-size:11px;placeholder-text:"Найти имя или путь";text<=>root.story-query;edited(v)=>{root.story("filter",0);}}
+                if root.page==4: Btn{label:"Обновить";width:100px;clicked=>{root.story("refresh",0);}}
+                if root.page==4: Btn{label:"Выбрать папку";width:166px;primary:true;graphic:true;symbol:@image-url("icons/folder.svg");clicked=>{root.story("folder",0);}}
+                if root.page<4: Btn{label:root.sorting ? "Сортировка…" : "Сортировать сейчас";width:176px;clicked=>{if !root.sorting {root.action("preview",0);}}}
+            }
+            HorizontalLayout{height:36px;spacing:12px;
+                Label{text:root.page==0?"Сортировка":root.page==1?"История":root.page==2?"Браузеры":root.page==5?"Registry Story":root.page==4?"File Story":root.page==6?"Cleaning":root.page==7?"Optimization":"Настройки";font-weight:600;font-size:15px;width:156px;}
+                if root.page==6: Muted{text:root.capacity;horizontal-stretch:1;}
+                if root.page==7: Muted{text:root.saved-tweaks ? "Копия сохранена. Перед новым набором изменений верни прежние." : "Выбери изменения. Прирост FPS зависит от игры и оборудования.";horizontal-stretch:1;}
+                if root.page==0: Muted{text:root.source;horizontal-stretch:1;}
+                if root.page==0: Btn{label:"Сменить папку";width:127px;clicked=>{root.action("folder",0);}}
+                if root.page!=0 && root.page<4: Rectangle{}
+                if root.page==5: Muted{text:"Последние 48 часов   ·   Нажми на раздел, чтобы открыть его в Regedit";horizontal-stretch:1;}
+                if root.page==4: Muted{text:root.story-root;horizontal-stretch:1;}
+                if root.page==4: Muted{text:"Вести журнал";width:110px;}
+                if root.page==4: Rectangle{width:34px;Switch{checked:root.recording;clicked=>{root.story("toggle",0);}}}
+                if root.page<4: Muted{text:root.running?"Включена":"На паузе";width:86px;}
+                if root.page<4: Rectangle{width:34px;Switch{checked:root.running;clicked=>{root.action("watch",0);}}}
+            }
+            if root.page==0: VerticalLayout{spacing:8px;
+                board:=ScrollView{
+                    property<int> cols:max(2, min(4, floor((self.width - 14px)/244px)));
+                    content-height:max(self.height,ceil(root.rules.length/self.cols)*100px);
+                    for row[i] in root.rules: Rectangle{
+                        width:(board.width + 12px)/board.cols - 12px;height:88px;
+                        x:mod(i,board.cols)*(self.width + 12px);y:floor(i/board.cols)*100px;
+                        border-radius:12px;border-width:1px;border-color:hover.has-hover ? #858589 : #ffffff20;
+                        background:hover.pressed ? #353538 : hover.has-hover ? #ffffff20 : #181818ad;
+                        animate background,border-color{duration:140ms;}
+                        opacity:row.active ? 1 : 0.48;
+                        Label{x:20px;y:18px;width:parent.width - 40px;height:24px;text:row.title;font-weight:600;font-size:14px;}
+                        Muted{x:20px;y:48px;width:parent.width - 40px;height:21px;text:row.folder;}
+                        hover:=TouchArea{mouse-cursor:pointer;
+                            pointer-event(e)=>{if(e.kind==PointerEventKind.down && e.button==PointerEventButton.right){
+                                root.selected=i;root.selected-title=row.title;
+                                root.cx=min(root.width - 200px,self.absolute-position.x + self.mouse-x);
+                                root.cy=min(root.height - 65px,self.absolute-position.y + self.mouse-y);
+                            }}
+                            clicked=>{if(root.selected<0){root.action("edit",i);}}
+                        }
+                    }
+                    if root.rules.length==0: Muted{text:"Нет правил. Измени поиск или добавь правило.";height:60px;}
+                }
+            }
+            if root.page==6: HorizontalLayout{spacing:16px;
+                Panel{width:(min(root.width - 64px,1192px) - 64px)/2;
+                    VerticalLayout{padding:16px;spacing:10px;
+                        HorizontalLayout{height:36px;
+                            Label{text:"Storage";font-size:14px;font-weight:600;horizontal-stretch:1;}
+                            Btn{label:root.show-files ? "Категории" : "Топ файлов";width:120px;clicked=>{root.show-files=!root.show-files;}}
+                        }
+                        Rectangle{height:14px;border-radius:6px;clip:true;background:#ffffff14;
+                            for bar in root.bars: Rectangle{x:parent.width*bar.start;width:parent.width*bar.portion;height:100%;background:bar.tint;}
+                        }
+                        if root.bars.length==0: Muted{wrap:word-wrap;text:root.scanning ? "Подсчёт размеров файлов…" : "Нет данных. Нажми «Обновить диск».";horizontal-alignment:TextHorizontalAlignment.center;}
+                        if root.bars.length>0: ListView{
+                            for row[i] in (root.show-files ? root.largest : root.bars): Rectangle{height:root.show-files ? 52px : 28px;
+                                HorizontalLayout{height:28px;spacing:10px;padding-right:10px;
+                                    Rectangle{width:9px;Rectangle{width:9px;height:9px;border-radius:3px;background:row.tint;}}
+                                    Label{text:row.title;horizontal-stretch:1;font-size:11px;}
+                                    Muted{text:row.value;width:102px;horizontal-alignment:right;}
+                                }
+                                if root.show-files: Muted{x:19px;y:26px;height:20px;width:parent.width - 30px;text:row.detail;font-size:10px;}
+                                if root.show-files: TouchArea{mouse-cursor:pointer;clicked=>{root.maintain("reveal",i);}}
+                            }
+                        }
+                        Muted{text:root.scan-note;height:32px;wrap:word-wrap;font-size:10px;}
+                    }
+                }
+                Panel{width:(min(root.width - 64px,1192px) - 64px)/2;
+                    VerticalLayout{padding:16px;spacing:8px;
+                        HorizontalLayout{height:36px;
+                            Label{text:root.reviewing ? "Файлы" : "Очистка Temp";font-size:14px;font-weight:600;horizontal-stretch:1;}
+                            if root.reviewing: Btn{label:"Все";width:64px;clicked=>{root.maintain("all",0);}}
+                            Btn{label:root.reviewing ? "Отмена" : root.checking ? "Подсчёт…" : "Обновить";width:100px;clicked=>{root.maintain("preview",0);}}
+                        }
+                        if !root.reviewing: ListView{
+                            for row[i] in root.cleanup: Rectangle{height:54px;
+                                Label{x:0;y:3px;width:parent.width - 156px;height:22px;text:row.title;font-weight:600;font-size:11px;}
+                                Muted{x:parent.width - 152px;y:3px;width:96px;height:22px;horizontal-alignment:right;text:row.value;font-size:10px;}
+                                Muted{x:0;y:25px;height:22px;width:parent.width - 12px;text:row.detail;font-size:10px;}
+                                if i<2: Switch{x:parent.width - 46px;y:5px;opacity:row.enabled ? 1 : 0.35;checked:row.selected;clicked=>{root.maintain("select",i);}}
+                            }
+                        }
+                        if root.reviewing: ListView{
+                            for row[i] in root.candidates: Rectangle{height:max(36px,file-text.preferred-height + 10px);
+                                Switch{x:0;checked:row.selected;clicked=>{root.maintain("file",i);}}
+                                file-text:=Label{x:46px;width:parent.width - 60px;text:row.title;wrap:char-wrap;font-size:10px;}
+                            }
+                        }
+                        Muted{text:root.clean-note;height:40px;wrap:word-wrap;font-size:10px;}
+                        if !root.reviewing: HorizontalLayout{height:36px;spacing:8px;
+                            Btn{label:"Выбрать файлы";horizontal-stretch:1;clicked=>{root.maintain("clean",0);}}
+                            Btn{label:"Очистить всё";horizontal-stretch:1;glass:true;clicked=>{root.maintain("full",0);}}
+                        }
+                        if root.reviewing: HorizontalLayout{height:36px;
+                            Btn{label:"Удалить выбранное";width:185px;glass:true;clicked=>{root.maintain("clean",0);}}
+                            Rectangle{}
+                        }
+                    }
+                }
+            }
+            if root.page==7: ListView{
+                for row[i] in root.tweaks: Rectangle{height:80px;
+                    Panel{x:0;y:0;width:parent.width - 8px;height:72px;
+                        Label{x:16px;y:10px;height:22px;width:parent.width - 336px;font-weight:600;text:row.title;}
+                        Muted{x:16px;y:34px;width:parent.width - 32px;height:30px;text:row.detail;wrap:char-wrap;font-size:10px;}
+                        if i<6: Label{x:parent.width - 324px;y:10px;width:250px;height:22px;font-size:11px;horizontal-alignment:right;text:row.value;}
+                        if i<6: Switch{x:parent.width - 52px;y:11px;opacity:row.enabled ? 1 : 0.35;checked:row.selected;clicked=>{root.maintain("toggle",i);}}
+                        if i>=6: Btn{x:parent.width - 174px;y:6px;width:158px;label:"Открыть Windows";clicked=>{root.maintain("link",i);}}
+                    }
+                }
+            }
+            if root.page==7: Muted{height:32px;text:root.tune-note;wrap:word-wrap;}
+            if root.page==5: ListView{
+                for entry[i] in root.keys: Rectangle{height:102px + max(0px,route.preferred-height - 20px) + max(0px,author.preferred-height - 20px);
+                    Rectangle{x:0;y:0;width:parent.width - 6px;height:parent.height - 6px;border-radius:10px;background:click.has-hover ? #26272bec : #111111b0;
+                        Label{x:16px;y:10px;width:parent.width - 280px;height:22px;text:entry.name;font-weight:600;}
+                        Muted{x:parent.width - 258px;width:242px;y:10px;height:22px;horizontal-alignment:right;text:entry.stamp;}
+                        route:=Muted{x:16px;y:34px;width:parent.width - 32px;wrap:word-wrap;text:entry.path;}
+                        author:=Muted{x:16px;y:route.y + route.height + 5px;width:parent.width - 32px;wrap:word-wrap;text:entry.source;font-size:10.5px;color:#ccc;}
+                        click:=TouchArea{mouse-cursor:pointer;clicked=>{root.registry("show",i);}}
+                    }
+                }
+            }
+            if root.page==4: VerticalLayout{spacing:10px;
+                HorizontalLayout{height:36px;spacing:6px;
+                    for mode[m] in ["Действия","На диске"]: Btn{label:mode;width:108px;primary:root.journal==(m==0);clicked=>{root.journal=m==0;root.story("filter",0);}}
+                    Rectangle{}
+                    for filter[f] in ["Все","Файлы","Папки"]: Btn{label:filter;width:76px;selected:root.kind==f;clicked=>{root.kind=f;root.story("filter",0);}}
+                }
+                HorizontalLayout{height:20px;padding-left:48px;padding-right:24px;spacing:12px;
+                    Muted{text:"Имя и расположение";horizontal-stretch:1;}
+                    Muted{text:"Действие";width:140px;}
+                    Muted{text:root.journal ? "Время события" : "Изменено";width:152px;}
+                }
+                if root.stories.length==0: Rectangle{
+                    Muted{horizontal-alignment:TextHorizontalAlignment.center;text:root.journal ? (root.recording ? "Здесь появятся новые события" : "Включи журнал, чтобы записывать изменения") : "Нет записей по запросу";}
+                }
+                if root.stories.length>0: ListView{
+                    for item[idx] in root.stories: Rectangle{height:62px;
+                        Rectangle{x:0;y:0;width:parent.width - 6px;height:58px;background:hit.has-hover ? #29292e : #121212bc;border-radius:10px;
+                            HorizontalLayout{padding-left:16px;padding-right:16px;spacing:12px;
+                                Rectangle{width:20px;Image{width:18px;height:18px;source:item.folder ? @image-url("icons/folder.svg") : @image-url("icons/file.svg");colorize:item.folder ? #fff : #b6b7c1;}}
+                                Rectangle{horizontal-stretch:1;
+                                    Label{x:0;y:8px;height:20px;width:parent.width;text:item.name;font-weight:600;}
+                                    Muted{x:0;y:30px;height:18px;width:parent.width;text:item.detail;font-size:10.5px;}
+                                }
+                                Rectangle{width:140px;
+                                    Rectangle{width:140px;height:28px;border-radius:8px;
+                                        property<color> tone:item.event=="Удаление" ? #ffa9a2 : item.event=="Перемещение" ? #fff : item.event=="Копирование?" ? #fff : item.event=="Создание" ? #9ce4c1 : #dfdfe5;
+                                        background:tone.with-alpha(0.10);
+                                        Label{text:item.event;horizontal-alignment:TextHorizontalAlignment.center;font-size:10.5px;font-weight:600;color:parent.tone;}
+                                    }
+                                }
+                                Label{width:152px;text:item.stamp;font-size:11px;}
+                            }
+                            hit:=TouchArea{mouse-cursor:pointer;clicked=>{root.story("show",idx);}}
+                        }
+                    }
+                }
+            }
+            if root.page==1: ScrollView{
+                VerticalLayout{alignment:start;spacing:6px;
+                    if root.history.length==0: Muted{text:"Здесь появятся перемещения за текущий сеанс.";height:50px;}
+                    for entry[i] in root.history: Rectangle{height:44px;background:#19191b;border-radius:7px;
+                        HorizontalLayout{padding-left:12px;padding-right:6px;spacing:10px;
+                            Label{horizontal-stretch:1;text:entry.label;}
+                            if entry.destination!="": Rectangle{width:16px;Image{width:16px;height:16px;source:@image-url("icons/right.svg");}}
+                            if entry.destination!="": Muted{text:entry.destination;horizontal-stretch:2;}
+                            if entry.path!="": Rectangle{width:148px;Btn{width:148px;label:"Показать в папке";clicked=>{root.action("reveal",i);}}}
+                        }
+                    }
+                }
+            }
+            if root.page==2: VerticalLayout{spacing:8px;
+                HorizontalLayout{height:34px;
+                    Label{text:"Подставлять путь в окне «Сохранить как»";font-weight:600;font-size:14px;}
+                    Rectangle{width:34px;Switch{checked:root.suggest;clicked=>{root.action("suggest",0);}}}
+                }
+                Muted{text:"Включи запрос места сохранения в каждом браузере. Chrome, Comet, Яндекс Браузер, Firefox и Zen могут работать одновременно. Дождись полного пути и нажми «Сохранить».";wrap:word-wrap;height:42px;}
+                HorizontalLayout{height:36px;
+                    Label{text:"Обновлять пути в истории загрузок";font-weight:600;font-size:14px;}
+                    Rectangle{width:34px;Switch{checked:root.sync-enabled;clicked=>{root.action("sync",0);}}}
+                }
+                Muted{text:"Если файл перемещён после скачивания, история обновится после полного закрытия браузера.";wrap:word-wrap;height:36px;}
+                Rectangle{height:60px;background:#111111b0;border-radius:10px;
+                    Label{x:14px;width:parent.width - 28px;text:root.sync-status;wrap:word-wrap;}
+                }
+                Muted{text:"Для старых загрузок проверим имя, размер и путь по текущим правилам. Перед записью сохраним копию базы истории на этом компьютере.";wrap:word-wrap;height:50px;}
+                HorizontalLayout{height:36px;spacing:10px;
+                    Btn{label:"Найти старые загрузки";width:196px;primary:true;clicked=>{root.action("repair",0);}}
+                    if root.bridge: Btn{label:"Отключить старое расширение Chrome";width:300px;clicked=>{root.action("bridge",0);}}
+                    Rectangle{}
+                }
+                Rectangle{}
+            }
+            if root.page==3: VerticalLayout{spacing:12px;
+                HorizontalLayout{height:40px;spacing:12px;Label{text:"Папка загрузок";width:140px;}Muted{text:root.source;horizontal-stretch:1;}Rectangle{width:110px; Btn{label:"Изменить";width:110px;clicked=>{root.action("folder",0);}}}}
+                HorizontalLayout{height:40px;Label{text:"Запускать с Windows без окна, в трее";}Rectangle{width:34px;Switch{checked:root.startup;clicked=>{root.action("startup",0);}}}}
+                Muted{text:"Обрабатываются только новые и переименованные файлы в корне папки. При совпадении имён добавляется номер. Первым срабатывает верхнее подходящее правило.";height:60px;wrap:word-wrap;}
+                Label{text:"Правила сортировки";font-size:14px;font-weight:600;height:24px;}
+                HorizontalLayout{height:36px;spacing:12px;
+                    Btn{label:"Вернуть значения по умолчанию";width:290px;clicked=>{root.confirm="defaults";}}
+                    Rectangle{}
+                }
+                Rectangle{}
+                HorizontalLayout{height:36px;Btn{label:"Выйти из EverHub";width:160px;clicked=>{root.action("exit",0);}}Rectangle{}}
+            }
+            if root.page==5 || (root.page<6 && root.status!=""): Muted{text:root.page==5 ? root.registry-status : root.status;height:20px;}
+            if root.page==4 && root.story-status!="": Muted{text:root.story-status;height:20px;}
+        }
+        }
+    }
+    if root.selected>=0 && root.confirm=="": Rectangle{
+        x:0;y:0;width:100%;height:100%;
+        TouchArea{pointer-event(e)=>{if(e.kind==PointerEventKind.down){root.selected=-1;}}}
+        Rectangle{x:root.cx;y:root.cy;width:188px;height:50px;border-radius:10px;border-color:#494950;border-width:1px;background:#242428;
+            Btn{width:172px;label:"Удалить правило…";clicked=>{root.confirm="delete";}}
+        }
+    }
+    if root.confirm!="": Rectangle{
+        x:0;y:0;width:100%;height:100%;background:#000a;TouchArea{}
+        Rectangle{width:472px;height:214px;background:#171717ed;border-radius:16px;border-width:1px;border-color:#424247;
+            VerticalLayout{padding:24px;spacing:14px;
+                Label{font-size:16px;font-weight:600;text:root.confirm=="delete" ? "Удалить «" + root.selected-title + "»?" : "Вернуть значения по умолчанию?";}
+                Muted{wrap:word-wrap;height:75px;text:root.confirm=="delete" ? "Файлы и папки останутся на месте. Копия правил сохранится на диске." : "Весь список заменят шесть стандартных правил. " + "Файлы и папка загрузок останутся без изменений. Текущие правила сохранятся в копии.";}
+                HorizontalLayout{height:34px;spacing:10px;Rectangle{}
+                    Btn{label:"Отмена";width:110px;clicked=>{root.selected=-1;root.confirm="";}}
+                    Btn{label:root.confirm=="delete" ? "Удалить" : "Вернуть";width:128px;primary:true;clicked=>{root.action(root.confirm,root.selected);root.selected=-1;root.confirm="";}}
+                }
+            }
+        }
+    }
+    if root.preview!="": Rectangle{background:#000a;TouchArea{}
+        Rectangle{width:506px;height:316px;background:#171717ed;border-radius:16px;border-color:#404044;border-width:1px;
+            VerticalLayout{padding:24px;spacing:10px;
+                Label{text:"Сортировка уже скачанных файлов";font-size:16px;font-weight:600;height:30px;}
+                Muted{text:root.source;height:24px;}
+                Label{text:root.preview;wrap:word-wrap;}
+                Muted{text:"Подпапки и файлы без правила останутся на месте. После переноса старые ссылки в браузере могут перестать работать.";wrap:word-wrap;height:56px;}
+                HorizontalLayout{height:36px;spacing:10px;Rectangle{}
+                    Btn{label:"Отмена";width:90px;clicked=>{root.preview="";}}
+                    Btn{label:"Переместить";primary:true;width:135px;clicked=>{root.action("sort",0);}}
+                }
+            }
+        }
+    }
+
+    in-out property<[Node]> nodes;
+    callback modify(int,float,float);
+    in-out property<float> dx;
+    in-out property<float> dy;
+    in-out property<int> wiring:-1;
+    in-out property<float> mx;
+    in-out property<float> my;
+    in-out property<bool> menu;
+    in-out property<float> menu-x;
+    in-out property<float> menu-y;
+    callback center(float,float);
+    public function home(){
+        root.zoom=1;root.center(root.width/1px,root.height/1px - 132);
+        root.menu=false;root.wiring=-1;
+    }
+    public function join(i:int){
+        if(root.wiring==0 && root.nodes[i].kind==1){root.nodes[i].attached=true;root.error="";}
+        else if(root.wiring>0 && root.nodes[i].kind==2){root.nodes[root.wiring].link=i;root.error="";}
+        else if(root.wiring>=0){root.error="Соединяй загрузки с расширением, а расширение с папкой";}
+        root.wiring=-1;
+    }
+    function add(k:int){
+        root.modify(k,root.menu-x/root.zoom - root.dx,root.menu-y/root.zoom - root.dy);
+        root.menu=false;root.wiring=-1;
+    }
+    editor:=Rectangle{
+        visible:root.editing>=0;x:0;y:0;width:root.width;height:root.height;background:#00000014;
+        TouchArea{}
+        HorizontalLayout{x:20px;y:14px;width:parent.width - 40px;height:36px;spacing:12px;
+            Label{text:"Правило";font-size:15px;font-weight:600;width:110px;}
+            LineEdit{font-size:12px;text<=>root.name;placeholder-text:"Название правила";}
+            Muted{text:root.rule-active ? "Включено" : "На паузе";width:81px;}
+            Rectangle{width:34px;Switch{checked:root.rule-active;clicked=>{root.rule-active=!root.rule-active;}}}
+            Btn{glass:true;label:"Отмена";width:80px;clicked=>{root.editing=-1;}}
+            Btn{glass:true;label:"Сохранить";primary:true;width:104px;clicked=>{root.action("save",0);}}
+        }
+        board2:=Rectangle{
+            x:0;y:64px;width:parent.width;height:parent.height - 132px;clip:true;background:#00000021;
+            for k in root.editing>=0 ? ceil(self.width/26px)*ceil(self.height/26px) : 0: Rectangle{
+                width:2px;height:2px;border-radius:1px;background:#ffffff1a;
+                x:mod(k,ceil(board2.width/26px))*26px + 10px;
+                y:floor(k/ceil(board2.width/26px))*26px + 10px;
+            }
+            wheel:=TouchArea{
+                scroll-event(e)=>{
+                    if(e.delta-y!=0px){root.magnify(self.mouse-x/1px,self.mouse-y/1px,clamp(root.zoom + (e.delta-y>0px ? 0.1 : -0.1),0.5,2));}
+                    return accept;
+                }
+            pan:=TouchArea{
+                property<float> sx;property<float> sy;
+                pointer-event(e)=>{
+                    if(e.kind==PointerEventKind.down){
+                        root.wiring=-1;root.menu=e.button==PointerEventButton.right;
+                        root.menu-x=min(self.mouse-x/1px,self.width/1px - 208);
+                        root.menu-y=min(self.mouse-y/1px,self.height/1px - 152);
+                        self.sx=root.dx;self.sy=root.dy;
+                    }
+                }
+                moved=>{if(self.pressed && !root.menu){root.dx=self.sx + (self.mouse-x - self.pressed-x)/1px/root.zoom;root.dy=self.sy + (self.mouse-y - self.pressed-y)/1px/root.zoom;}}
+            }
+            for n[i] in root.nodes: Rectangle{
+                x:0;y:0;width:parent.width;height:parent.height;
+                if n.kind==1 && n.attached: Cable{
+                    ax:(root.nodes[0].x + root.dx + 146)*root.zoom;ay:(root.nodes[0].y + root.dy + 46)*root.zoom;
+                    bx:(n.x + root.dx)*root.zoom;by:(n.y + root.dy + 46)*root.zoom;
+                }
+                if n.kind==1 && n.link>=0 && n.link<root.nodes.length: Cable{
+                    ax:(n.x + root.dx + 206)*root.zoom;ay:(n.y + root.dy + 46)*root.zoom;
+                    bx:(root.nodes[n.link].x + root.dx)*root.zoom;by:(root.nodes[n.link].y + root.dy + 46)*root.zoom;
+                }
+            }
+            if root.wiring>=0: Cable{
+                stroke:#ffffff;ax:(root.nodes[root.wiring].x + root.dx + (root.wiring==0 ? 146 : 206))*root.zoom;ay:(root.nodes[root.wiring].y + root.dy + 46)*root.zoom;bx:(root.mx)*root.zoom;by:(root.my)*root.zoom;
+            }
+            for n[i] in root.nodes: card:=Rectangle{
+                x:(n.x + root.dx)*1px*root.zoom;y:(n.y + root.dy)*1px*root.zoom;
+                width:n.kind==0 ? 146px*root.zoom : 206px*root.zoom;height:92px*root.zoom;
+                border-radius:12px*root.zoom;border-width:1px*root.zoom;border-color:drag.has-hover || root.wiring==i ? #ffffffbe : #ffffff45;
+                background:@linear-gradient(140deg, #ffffff21, #ffffff0b);
+                animate border-color{duration:140ms;}
+                Label{font-size:12px*root.zoom;x:14px*root.zoom;y:n.kind==0 ? 22px*root.zoom : 9px*root.zoom;width:parent.width - (n.kind==0 ? 28px : 48px)*root.zoom;height:25px*root.zoom;font-weight:600;
+                      text:n.kind==0 ? "Загрузки" : n.kind==1 ? "Если расширение" : "В папку";}
+                if n.kind==0: Muted{x:14px*root.zoom;y:47px*root.zoom;height:20px*root.zoom;text:"Входящие файлы";font-size:10px*root.zoom;}
+                drag:=TouchArea{
+                    mouse-cursor:move;
+                    pointer-event(e)=>{if(e.kind==PointerEventKind.down){root.menu=false;root.wiring=-1;}}
+                    moved=>{if(self.pressed){
+                        n.x+= (self.mouse-x - self.pressed-x)/1px/root.zoom;
+                        n.y+= (self.mouse-y - self.pressed-y)/1px/root.zoom;
+                    }}
+                }
+                if n.kind!=0: Rectangle{
+                    x:12px*root.zoom;y:41px*root.zoom;width:182px*root.zoom;height:37px*root.zoom;
+                    border-width:1px;border-radius:7px*root.zoom;
+                    border-color:field.has-focus ? #ffffffa0 : #ffffff25;background:#00000042;
+                    clip:true;
+                    if field.text=="" && !field.has-focus: Muted{x:9px*root.zoom;width:parent.width - 18px*root.zoom;text:n.kind==1 ? "mp3 wav" : "Мультимедиа/Музыка";font-size:10.5px*root.zoom;}
+                    field:=TextInput{
+                        x:9px*root.zoom;width:parent.width - 18px*root.zoom;height:parent.height;
+                        font-size:10.5px*root.zoom;color:white;vertical-alignment:TextVerticalAlignment.center;
+                        selection-background-color:#fff;selection-foreground-color:#111;
+                        single-line:true;text:n.value;edited=>{n.value=self.text;root.error="";}
+                    }
+                }
+                if n.kind!=0: Rectangle{x:172px*root.zoom;y:10px*root.zoom;width:24px*root.zoom;height:24px*root.zoom;border-radius:6px*root.zoom;background:close.has-hover ? #ffffff26 : transparent;
+                    Image{x:4px*root.zoom;y:4px*root.zoom;width:16px*root.zoom;height:self.width;source:@image-url("icons/close.svg");colorize:close.has-hover ? #fff : #eee;}
+                    close:=TouchArea{mouse-cursor:pointer;clicked=>{root.wiring=-1;root.menu=false;root.modify(-i,0,0);}}
+                }
+                if n.kind!=0: Socket{factor:root.zoom;
+                    x:-11px*root.zoom;y:35px*root.zoom;lit:root.wiring>=0;
+                    TouchArea{mouse-cursor:pointer;pointer-event(e)=>{
+                        if(e.kind==PointerEventKind.down){
+                            if(e.button==PointerEventButton.right && n.kind==1){n.attached=false;}
+                            else{root.join(i);}
+                        }
+                    }}
+                }
+                if n.kind!=2: Socket{factor:root.zoom;
+                    x:parent.width - 11px*root.zoom;y:35px*root.zoom;lit:root.wiring==i;
+                    TouchArea{
+                        mouse-cursor:pointer;
+                        pointer-event(e)=>{
+                            if(e.kind==PointerEventKind.down){
+                                root.menu=false;
+                                if(e.button==PointerEventButton.right){n.link=-1;root.wiring=-1;}
+                                else{root.wiring=i;root.mx=n.x + root.dx + card.width/1px/root.zoom;root.my=n.y + root.dy + 46;}
+                            }
+                            if(e.kind==PointerEventKind.up && root.wiring==i){
+                                root.drop-wire(root.mx - root.dx,root.my - root.dy);
+                            }
+                        }
+                        moved=>{if(self.pressed && root.wiring==i){
+                            root.mx=n.x + root.dx + card.width/1px/root.zoom + self.mouse-x/1px/root.zoom - 11;
+                            root.my=n.y + root.dy + 35 + self.mouse-y/1px/root.zoom;
+                        }}
+                    }
+                }
+            }
+            }
+            Btn{glass:true;x:parent.width - 98px;y:16px;width:78px;label:round(root.zoom*100) + "%";clicked=>{root.home();}}
+            HorizontalLayout{x:20px;y:16px;height:36px;width:316px;spacing:8px;
+                Btn{glass:true;label:"Ветка";graphic:true;symbol:@image-url("icons/plus.svg");width:96px;clicked=>{
+                    root.menu-x=(board2.width/1px - 752)/2 + 247;
+                    root.menu-y=board2.height/1px - 112;
+                    root.zoom=1;root.new-branch();
+                }}
+                Btn{glass:true;label:"К центру";width:86px;clicked=>{root.home();}}
+                Btn{glass:true;label:"Разложить";width:108px;clicked=>{root.arrange();}}
+            }
+            if root.menu: Rectangle{
+                x:root.menu-x*1px;y:root.menu-y*1px;width:202px;height:142px;background:#171717ed;border-radius:12px;border-width:1px;border-color:#ffffff40;
+                VerticalLayout{padding:10px;spacing:6px;
+                    Btn{glass:true;label:"Ветка целиком";graphic:true;symbol:@image-url("icons/branch.svg");clicked=>{root.add(3);}}
+                    Btn{glass:true;label:"Расширение";graphic:true;symbol:@image-url("icons/file.svg");clicked=>{root.add(1);}}
+                    Btn{glass:true;label:"Папка";graphic:true;symbol:@image-url("icons/folder.svg");clicked=>{root.add(2);}}
+                }
+            }
+        }
+        HorizontalLayout{x:20px;y:parent.height - 52px;width:parent.width - 40px;height:36px;spacing:8px;
+            Muted{horizontal-stretch:1;wrap:word-wrap;color:root.error=="" ? #ccc : #ffae99;
+                text:root.error!="" ? root.error : "ПКМ по холсту — новый узел. Тяни связь от правого кружка к левому.";}
+            if root.editing<999999: Btn{glass:true;label:"";graphic:true;symbol:@image-url("icons/up.svg");width:38px;clicked=>{root.action("up",0);}}
+            if root.editing<999999: Btn{glass:true;label:"";graphic:true;symbol:@image-url("icons/down.svg");width:38px;clicked=>{root.action("down",0);}}
+            if root.editing<999999: Btn{glass:true;label:"В начало";width:90px;clicked=>{root.action("first",0);}}
+            if root.editing<999999: Btn{glass:true;label:"Дублировать";graphic:true;symbol:@image-url("icons/copy.svg");width:136px;clicked=>{root.action("copy",0);}}
+
+        }
+    }
+    callback drop-wire(float,float);
+    callback new-branch();
+    callback arrange();
+}

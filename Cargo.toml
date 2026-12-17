@@ -1,0 +1,24 @@
+[package]
+name = "EverHub"
+version = "0.4.0"
+edition = "2024"
+
+[dependencies]
+roxmltree="0.21"
+chrono={version="0.4",default-features=false,features=["clock"]}
+rusqlite = {version="0.44",features=["bundled","backup"]}
+url="2"
+notify = "8"
+serde = {version="1",features=["derive"]}
+serde_json = "1"
+winreg = "0.56"
+slint = {version="=1.19.1", default-features=false, features=["std","backend-winit","renderer-software","compat-1-2"]}
+tray-icon = {version="0.25",default-features=false}
+rfd = {version="0.15",default-features=false}
+windows-sys = {version="0.59",features=["Win32_System_Registry","Win32_Foundation","Win32_System_Threading","Win32_System_Diagnostics_ToolHelp","Win32_Storage_FileSystem","Win32_Security","Win32_UI_Shell","Win32_System_Com","Win32_UI_WindowsAndMessaging","Win32_UI_Accessibility"]}
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

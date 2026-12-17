@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="930" height="134" viewBox="0 0 930 134" font-family="Segoe UI,Arial,sans-serif"><rect x=".5" y=".5" width="929" height="133" rx="12" fill="#141416" stroke="#424245"/><defs><radialGradient id="fog"><stop stop-color="#56565b"/><stop offset="1" stop-color="#141416"/></radialGradient></defs>
+<ellipse cx="693" cy="67" rx="230" ry="66" fill="url(#fog)"/>
+<g transform="translate(26 33)"><path fill="white" transform="rotate(-36 32 32)" d="M13 11H52V21H25V27H44V37H25V43H52V53H13Z M48 27H55V37H48Z"/></g>
+<text fill="#fff" x="107" y="72" font-size="41" font-weight="700">EverHub</text>
+<text fill="#bcbcc2" x="110" y="97" font-size="14" letter-spacing="2">WINDOWS  /  x64</text>
+<path d="M505 67H562Q580 67 580 49T598 31H665M562 67Q580 67 580 85T598 103H665" fill="none" stroke="#ddd" stroke-width="1.6"/>
+<g fill="#fff" font-size="17"><circle cx="505" cy="67" r="5"/><circle cx="665" cy="31" r="5"/><circle cx="665" cy="103" r="5"/><text x="409" y="73">Загрузки</text><text x="684" y="37">.mp3   →   Музыка</text><text x="684" y="109">.mp4   →   Видео</text></g></svg>
