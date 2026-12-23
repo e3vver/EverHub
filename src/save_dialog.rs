@@ -4,6 +4,7 @@ use crate::{
 };
 use std::{
     fs,
+    os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     sync::{
         Mutex, OnceLock,
@@ -14,15 +15,68 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND},
+    System::Com::{CoInitialize, CoUninitialize},
     System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     },
     UI::{
         Accessibility::{HWINEVENTHOOK, SetWinEventHook},
+        Shell::{SHFILEINFOW, SHGFI_DISPLAYNAME, SHGetFileInfoW},
         WindowsAndMessaging::*,
     },
 };
+use winreg::{
+    RegKey,
+    enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE},
+};
 static ENABLED: AtomicBool = AtomicBool::new(true);
+#[test]
+fn localized_downloads_is_only_an_alias_for_the_system_folder() {
+    let mut c = Config::initial(r"C:\Users\Ever\Downloads".into());
+    let downloads = || {
+        Some((
+            PathBuf::from(r"c:\users\ever\downloads"),
+            "Загрузки".to_owned(),
+        ))
+    };
+    assert!(managed_folder(&c, "Адрес: Загрузки", downloads));
+    assert!(managed_folder(&c, "Address: Downloads", || Some((
+        c.root.clone(),
+        "Downloads".to_owned()
+    ))));
+    assert!(!managed_folder(&c, "Адрес: Документы", downloads));
+    assert!(!managed_folder(&c, r"Адрес: D:\Загрузки", downloads));
+    assert!(!managed_folder(&c, "Адрес: Загрузки", || None));
+    c.root = r"D:\Downloads".into();
+    assert!(!managed_folder(&c, "Адрес: Загрузки", downloads));
+    assert!(managed_folder(
+        &c,
+        r"Address: D:\Downloads\Изображения",
+        || unreachable!()
+    ));
+    c.rules.iter_mut().for_each(|r| r.active = false);
+    assert!(!managed_folder(
+        &c,
+        r"Address: D:\Downloads\Изображения",
+        downloads
+    ));
+}
+
+#[test]
+fn registration_requires_the_actual_browser_path() {
+    let exe = r"d:\my browser\custom.exe";
+    assert!(registered_command(
+        r#""D:\My Browser\Custom.exe" --new-window "%1""#,
+        exe
+    ));
+    assert!(registered_command(r"D:\My Browser\Custom.exe", exe));
+    assert!(!registered_command(r"D:\My Browser\Custom.exe.bak", exe));
+    assert!(!registered_command(
+        r#""C:\Elsewhere\custom.exe" "%1""#,
+        exe
+    ));
+}
+
 #[cfg(test)]
 #[test]
 fn respects_folder_and_collisions() {
@@ -154,6 +208,34 @@ fn owner(h: HWND) -> u32 {
     }
     pid
 }
+fn registered_command(command: &str, exe: &str) -> bool {
+    let command = command.trim().to_lowercase();
+    if let Some(quoted) = command.strip_prefix('"') {
+        return quoted.split_once('"').is_some_and(|(path, _)| path == exe);
+    }
+    command
+        .strip_prefix(exe)
+        .is_some_and(|tail| tail.is_empty() || tail.starts_with(char::is_whitespace))
+}
+
+fn registered_browser(exe: &str) -> bool {
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .any(|hive| {
+            let Ok(clients) =
+                RegKey::predef(hive).open_subkey(r"Software\Clients\StartMenuInternet")
+            else {
+                return false;
+            };
+            clients.enum_keys().flatten().any(|key| {
+                clients
+                    .open_subkey(format!(r"{key}\shell\open\command"))
+                    .and_then(|k| k.get_value::<String, _>(""))
+                    .is_ok_and(|cmd| registered_command(&cmd, exe))
+            })
+        })
+}
+
 fn browser(pid: u32) -> bool {
     let mut buf = [0u16; 1024];
     let mut len = buf.len() as u32;
@@ -171,8 +253,22 @@ fn browser(pid: u32) -> bool {
     let exe = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
     matches!(
         Path::new(&exe).file_name().and_then(|n| n.to_str()),
-        Some("zen.exe" | "firefox.exe" | "chrome.exe" | "comet.exe" | "browser.exe")
-    )
+        Some(
+            "zen.exe"
+                | "firefox.exe"
+                | "chrome.exe"
+                | "comet.exe"
+                | "browser.exe"
+                | "msedge.exe"
+                | "brave.exe"
+                | "opera.exe"
+                | "vivaldi.exe"
+                | "chromium.exe"
+                | "librewolf.exe"
+                | "waterfox.exe"
+                | "floorp.exe"
+        )
+    ) || registered_browser(&exe)
 }
 #[derive(Default)]
 struct Fields {
@@ -198,6 +294,60 @@ unsafe extern "system" fn inspect(h: HWND, context: isize) -> i32 {
 fn suggestion(config: &Config, address: &str, name: &str) -> Option<PathBuf> {
     choose(config, address, name, |_| true)
 }
+
+fn display_name(path: &Path) -> Option<String> {
+    let wide: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut info: SHFILEINFOW = unsafe { std::mem::zeroed() };
+    unsafe {
+        if CoInitialize(std::ptr::null()) < 0 {
+            return None;
+        }
+        let ok = SHGetFileInfoW(
+            wide.as_ptr(),
+            0,
+            &mut info,
+            size_of::<SHFILEINFOW>() as u32,
+            SHGFI_DISPLAYNAME,
+        );
+        CoUninitialize();
+        if ok == 0 {
+            return None;
+        }
+    }
+    let name = info.szDisplayName;
+    let len = name.iter().position(|&c| c == 0)?;
+    String::from_utf16(&name[..len]).ok()
+}
+
+fn managed_folder(
+    config: &Config,
+    address: &str,
+    downloads: impl FnOnce() -> Option<(PathBuf, String)>,
+) -> bool {
+    let address = address.split_once(": ").map_or(address, |(_, v)| v).trim();
+    let key = |p: &Path| {
+        p.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    let path = Path::new(address);
+    if !path.is_absolute() {
+        // Windows sometimes shows only the localized name of the system Downloads folder.
+        return !address.is_empty()
+            && downloads().is_some_and(|(dir, label)| {
+                key(&dir) == key(&config.root) && address.to_lowercase() == label.to_lowercase()
+            });
+    }
+    let current = key(path);
+    current == key(&config.root)
+        || config.rules.iter().any(|r| {
+            r.active
+                && r.routes()
+                    .any(|(_, d)| current == key(&config.root.join(d)))
+        })
+}
+
 fn choose(
     config: &Config,
     address: &str,
@@ -218,20 +368,11 @@ fn choose(
         return None;
     }
     let folder = config.target(file)?;
-    let address = address.split_once(": ").map_or(address, |(_, v)| v).trim();
-    let eq = |p: &Path| {
-        p.to_string_lossy()
-            .replace('/', "\\")
-            .trim_end_matches('\\')
-            .to_lowercase()
-            == address.trim_end_matches('\\').to_lowercase()
-    };
-    if !eq(&config.root)
-        && !config
-            .rules
-            .iter()
-            .any(|r| r.active && r.routes().any(|(_, d)| eq(&config.root.join(d))))
-    {
+    if !managed_folder(config, address, || {
+        let dir = system::downloads().ok()?;
+        let label = display_name(&dir)?;
+        Some((dir, label))
+    }) {
         return None;
     }
     let dir = destination(&config.root, folder).ok()?;
@@ -378,8 +519,15 @@ pub fn start() -> Result<()> {
     }
     std::thread::spawn(move || {
         while let Ok((h, pid)) = rx.recv() {
-            if !enabled() || owner(h as HWND) != pid || !browser(pid) {
+            if !enabled() || owner(h as HWND) != pid {
                 continue;
+            }
+            if !browser(pid) {
+                // A browser may delegate the file picker to a separate process.
+                let parent = owner(unsafe { GetWindow(h as HWND, GW_OWNER) });
+                if parent == 0 || parent == pid || !browser(parent) {
+                    continue;
+                }
             }
             {
                 let Ok(mut dialogs) = DIALOGS.lock() else {

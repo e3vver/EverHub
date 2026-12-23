@@ -346,7 +346,7 @@ export component Hub inherits Window {
                     Label{text:"Подставлять путь в окне «Сохранить как»";font-weight:600;font-size:14px;}
                     Rectangle{width:34px;Switch{checked:root.suggest;clicked=>{root.action("suggest",0);}}}
                 }
-                Muted{text:"Включи запрос места сохранения в каждом браузере. Chrome, Comet, Яндекс Браузер, Firefox и Zen могут работать одновременно. Дождись полного пути и нажми «Сохранить».";wrap:word-wrap;height:42px;}
+                Muted{text:"Включи запрос места сохранения в браузере и выбери ту же папку загрузок, что в EverHub. В окне Windows дождись полного пути и нажми «Сохранить».";wrap:word-wrap;height:42px;}
                 HorizontalLayout{height:36px;
                     Label{text:"Обновлять пути в истории загрузок";font-weight:600;font-size:14px;}
                     Rectangle{width:34px;Switch{checked:root.sync-enabled;clicked=>{root.action("sync",0);}}}

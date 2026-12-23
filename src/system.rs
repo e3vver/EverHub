@@ -61,14 +61,16 @@ pub fn load() -> Result<Config> {
         }
         return Ok(c);
     }
+    Ok(Config::initial(downloads()?))
+}
+pub fn downloads() -> Result<PathBuf> {
     let path = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders")
         .and_then(|k| k.get_value::<String, _>("{374DE290-123F-4565-9164-39C4925E467B}"))
         .unwrap_or_else(|_| r"%USERPROFILE%\Downloads".into());
-    Ok(Config::initial(
-        path.replace("%USERPROFILE%", &env::var("USERPROFILE")?)
-            .into(),
-    ))
+    Ok(path
+        .replace("%USERPROFILE%", &env::var("USERPROFILE")?)
+        .into())
 }
 pub fn save(c: &Config) -> Result<()> {
     let file = data().join("settings.json");
